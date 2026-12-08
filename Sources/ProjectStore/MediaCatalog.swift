@@ -87,7 +87,8 @@ public actor SQLiteMediaCatalog: MediaCatalog {
     }
 
     public func items(excluding: Set<ProjectID>) async throws -> [CatalogItem] {
-        let rows = try writer.read { db in
+        // Rows are decoded inside the read: `Row` is not Sendable, so it cannot leave the async `read`.
+        try await writer.read { db in
             try Row.fetchAll(
                 db,
                 sql: """
@@ -95,17 +96,17 @@ public actor SQLiteMediaCatalog: MediaCatalog {
                     FROM project_assets a JOIN projects p USING (project_id)
                     WHERE p.readable = 1
                     ORDER BY p.db_mtime DESC, a.display_name, a.asset_id
-                    """)
-        }
-        return try rows.compactMap { row in
-            let projectId = ProjectID(row["project_id"] as String)
-            guard !excluding.contains(projectId) else { return nil }
-            return CatalogItem(
-                asset: try AssetRow(row: row).asset(), projectId: projectId,
-                projectName: row["project_name"],
-                libraryRoot: (row["project_library_root"] as String?).map {
-                    URL(fileURLWithPath: $0, isDirectory: true)
-                })
+                    """
+            ).compactMap { row in
+                let projectId = ProjectID(row["project_id"] as String)
+                guard !excluding.contains(projectId) else { return nil }
+                return CatalogItem(
+                    asset: try AssetRow(row: row).asset(), projectId: projectId,
+                    projectName: row["project_name"],
+                    libraryRoot: (row["project_library_root"] as String?).map {
+                        URL(fileURLWithPath: $0, isDirectory: true)
+                    })
+            }
         }
     }
 
@@ -128,11 +129,13 @@ public actor SQLiteMediaCatalog: MediaCatalog {
     @discardableResult
     public func refresh() async throws -> Int {
         let paths = try discoveredPackages()
-        let known = try writer.read { db in
-            try Row.fetchAll(db, sql: "SELECT path, db_size, db_mtime, readable FROM projects")
+        let stored = try await writer.read { db in
+            var stored: [String: (size: Int64, mtime: String, readable: Bool)] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT path, db_size, db_mtime, readable FROM projects") {
+                stored[row["path"]] = (row["db_size"], row["db_mtime"], row["readable"])
+            }
+            return stored
         }
-        var stored: [String: (size: Int64, mtime: String, readable: Bool)] = [:]
-        for row in known { stored[row["path"]] = (row["db_size"], row["db_mtime"], row["readable"]) }
 
         var rescanned = 0
         for path in paths {

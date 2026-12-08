@@ -239,11 +239,11 @@ import TimelineCore
         let cleared: String? = try l.t.store.scalar("SELECT session FROM publishes WHERE publish_id = 'p-1'")
         #expect(cleared == nil)
         // Nothing left in the row mentions the capability URL.
-        let rowText: [Row] = try l.t.store.writer.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM publishes WHERE publish_id = 'p-1'")
+        let rowText: String = try await l.t.store.writer.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM publishes WHERE publish_id = 'p-1'").description
         }
-        #expect(!rowText.description.contains("upload_id"))
-        #expect(!rowText.description.contains("googleapis.com/upload"))
+        #expect(!rowText.contains("upload_id"))
+        #expect(!rowText.contains("googleapis.com/upload"))
 
         // A failed upload keeps its session so it can resume; clearsSession beats a session in the same update.
         let failed = try await l.publishes.recordPublish(
@@ -544,18 +544,25 @@ import TimelineCore
         #expect(done.receipt == receipt && done.session == nil)
 
         let uploadURL = uploadSession.uploadURL.absoluteString
-        let columns: Row = try #require(
-            try l.t.store.writer.read { db in
-                try Row.fetchOne(db, sql: "SELECT request, session, receipt FROM publishes WHERE publish_id = 'p-1'")
-            })
-        let receiptJSON: String = try #require(columns["receipt"])
+        // Decoded inside the read: `Row` is not Sendable, so it cannot leave the async `read`.
+        let fetched = try await l.t.store.writer.read { db in
+            try Row.fetchOne(db, sql: "SELECT request, session, receipt FROM publishes WHERE publish_id = 'p-1'")
+                .map { row in
+                    (
+                        request: row["request"] as String?, session: row["session"] as String?,
+                        receipt: row["receipt"] as String?
+                    )
+                }
+        }
+        let columns = try #require(fetched)
+        let receiptJSON: String = try #require(columns.receipt)
         #expect(try ProjectCodec.decode(PublishReceipt.self, from: Data(receiptJSON.utf8)) == receipt)
         #expect(!receiptJSON.contains(uploadURL) && !receiptJSON.contains("upload_id"))
         #expect(!receiptJSON.contains("uploadURL") && !receiptJSON.contains("session"), "a receipt has no such fields")
         #expect(receiptJSON.contains("https://youtu.be/"), "the public URL is what a receipt carries")
-        let requestJSON: String = try #require(columns["request"])
+        let requestJSON: String = try #require(columns.request)
         #expect(!requestJSON.contains(uploadURL) && !requestJSON.contains("upload_id"))
-        #expect((columns["session"] as String?) == nil)
+        #expect(columns.session == nil)
         // What a tool would hand back: the whole record, encoded.
         let recordJSON = String(decoding: try ProjectCodec.encode(done), as: UTF8.self)
         #expect(!recordJSON.contains(uploadURL) && !recordJSON.contains("upload_id"))

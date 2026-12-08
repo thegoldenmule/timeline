@@ -194,10 +194,10 @@ import TimelineCore
             }
         }
         #expect(strict?.extendedResultCode == .SQLITE_CONSTRAINT_DATATYPE)
-        let generated: [Row] = try t.store.writer.read { db in
-            try Row.fetchAll(db, sql: "SELECT name, hidden FROM pragma_table_xinfo('events') WHERE name = 'clip_id'")
+        let hidden: [Int] = try await t.store.writer.read { db in
+            try Int.fetchAll(db, sql: "SELECT hidden FROM pragma_table_xinfo('events') WHERE name = 'clip_id'")
         }
-        #expect(generated.first?["hidden"] == 2)
+        #expect(hidden.first == 2)
         let plan: [String] = try await t.store.writer.read { db in
             try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN SELECT seq FROM events WHERE clip_id = 'c'")
                 .map { $0["detail"] as String }
