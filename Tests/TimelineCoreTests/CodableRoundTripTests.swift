@@ -120,4 +120,22 @@ import TimelineCore
         #expect(try ProjectCodec.decode(AlignmentParameters.self, from: data) == p)
         #expect(ProjectSettings().alignment == p)
     }
+
+    /// Projects created before 2026-12-07 stored the spike's 1 ms PHAT exclusion, which reported a correct
+    /// sync of real camera audio as failed. Nothing ever chose that value, so it reads as today's default;
+    /// any other stored value is kept.
+    @Test func theFormerPhatExclusionDefaultReadsAsTheCurrentOne() throws {
+        var stored = AlignmentParameters()
+        stored.phatSecondPeakExclusionMs = 1
+        let migrated = try ProjectCodec.decode(AlignmentParameters.self, from: try ProjectCodec.encode(stored))
+        #expect(migrated.phatSecondPeakExclusionMs == 5)
+        #expect(migrated == AlignmentParameters())
+        var chosen = AlignmentParameters()
+        chosen.phatSecondPeakExclusionMs = 2
+        let kept = try ProjectCodec.decode(AlignmentParameters.self, from: try ProjectCodec.encode(chosen))
+        #expect(kept.phatSecondPeakExclusionMs == 2)
+        let settings = try ProjectCodec.decode(
+            ProjectSettings.self, from: try ProjectCodec.encode(ProjectSettings(alignment: stored)))
+        #expect(settings.alignment.phatSecondPeakExclusionMs == 5)
+    }
 }

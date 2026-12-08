@@ -116,8 +116,17 @@ public struct AlignmentParameters: Hashable, Sendable, Codable {
     /// Added to each STFT band power before the log so digital silence does not produce `log(0)`, in
     /// absolute band-power units of a unit-RMS signal (about -90 dB); only matters for silence.
     public var envelopeLogPowerFloor: Double = 1e-6
-    /// The fine pass's "second peak" must be at least this far from the PHAT peak, ms (spike: 48 samples at 48 kHz).
-    public var phatSecondPeakExclusionMs: Double = 1
+    /// The fine pass's "second peak" must be at least this far from the PHAT peak, ms. The spike used 1 ms
+    /// (48 samples at 48 kHz) but modelled only reverb taps at 13-113 ms. Real iPhone footage of a band
+    /// (2026-12-07) hears each sound twice, 2.3 ms apart: at 1 ms every window's peak lost to its own second
+    /// arrival (ratios 1.0-1.5) and a correct sync was reported failed; at 5 ms the ratios are 1.5-2.1 and it
+    /// verifies at 0.91. A second arrival a few ms away is the same event, not an ambiguity.
+    public var phatSecondPeakExclusionMs: Double = 5
+    /// What projects created before 2026-12-07 stored. No panel edits it, and the one other writer,
+    /// `setProjectSettings`, replaces the settings whole, so a stored 1 is the old default copied along
+    /// rather than a choice; it decodes as the current one. This also covers an explicit `align_audio`
+    /// `parameters` payload copied from such a project's settings.
+    static let formerPhatSecondPeakExclusionMs: Double = 1
     /// A fine window counts as an inlier only when its PHAT peak is at least this many times the best value
     /// more than `phatSecondPeakExclusionMs` away (measured: 1.8-2.8 for true alignments down to -10 dB SNR,
     /// 1.0-1.25 for false candidates and unrelated material).
@@ -167,6 +176,9 @@ public struct AlignmentParameters: Hashable, Sendable, Codable {
         try read(.decimationCutoffFraction, &decimationCutoffFraction)
         try read(.envelopeLogPowerFloor, &envelopeLogPowerFloor)
         try read(.phatSecondPeakExclusionMs, &phatSecondPeakExclusionMs)
+        if phatSecondPeakExclusionMs == Self.formerPhatSecondPeakExclusionMs {
+            phatSecondPeakExclusionMs = AlignmentParameters().phatSecondPeakExclusionMs
+        }
         try read(.minimumPhatPeakRatio, &minimumPhatPeakRatio)
         try read(.minimumVerificationWindows, &minimumVerificationWindows)
         try read(.minimumWindowsForDriftFit, &minimumWindowsForDriftFit)

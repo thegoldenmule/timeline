@@ -442,7 +442,7 @@
       "phatBandLowHz" : 80,
       "phatEpsilon" : 1e-06,
       "phatRho" : 1,
-      "phatSecondPeakExclusionMs" : 1,
+      "phatSecondPeakExclusionMs" : 5,
       "proofCorrelationPoints" : 2048,
       "secondPeakExclusionSeconds" : 5
     },
