@@ -78,7 +78,7 @@ Defined normatively in `docs/design/timeline-model.md`: a project holds assets a
 ### Tool surface (keep about 15 visible; defer the rest via tool search)
 
 Every tool takes a `projectId` (default: the frontmost project); `project_list` enumerates open projects.
-Senses: `project_describe(level: summary | tracks | full, range?)`, `media_import`, `media_analyze(level)`, `transcript_search`, `look_at(asset, timestamps)` returns a contact sheet image, `get_moments`.
+Senses: `project_describe(level: summary | tracks | full, range?)`, `library_search(query?, kind?)`, `media_import`, `media_analyze(level)`, `transcript_search`, `look_at(asset, timestamps)` returns a contact sheet image, `get_moments`.
 Hands: `align_audio(referenceAsset, targetAsset, parameters?)` returns offset, drift ppm, confidence, candidates, proof image; `timeline_apply({ ops[], expectedVersion })` with client ids and `$ref` back-references, `timeline_query`, `caption_add(style, source)`, `transition_add`, `overlay_add` (meme, image, text), `effect_add`, `audio_mix` (duck under speech, normalize LUFS), `find_broll`, `find_meme`, `generate_tts`.
 Output: `render_preview(range)`, `render_export(preset)`, `export_fcpxml`.
 

@@ -18,6 +18,11 @@ The plan below left eight questions open. These are the answers it was implement
    created, or forked** (through `register(packageAt:)`). No machine-wide Spotlight hunt.
 5. **Rows only**, no list/grid toggle.
 6. **No `library_search` agent tool.** The catalog is a window feature; the agent keeps `media_import`.
+   *Reversed 2026-12-07:* a new project holds no assets and the embedded agent runs without a shell, so
+   when the user asked it to put two library files on the timeline it guessed two paths, got `notFound`
+   twice and gave up. `library_search` now reads the same catalog (one row per content hash, every query
+   word in the name, library folder or a project name) and returns the path `media_import` takes; a
+   `notFound` import also lists the library files that share the missing file's name.
 7. **No "Remove from project"** action. Removing an asset stays an editing operation on the timeline.
 8. This document lives in `docs/plans/` so the plan is on record next to the design docs.
 
