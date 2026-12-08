@@ -12,7 +12,8 @@ public enum EditorTools {
             ProjectTools.projectList, ProjectTools.projectDescribe, ProjectTools.timelineQuery,
             ApplyTools.timelineApply, ApplyTools.timelineCut, ApplyTools.transitionAdd, ApplyTools.captionAdd,
             AlignTools.alignAudio,
-            MediaTools.mediaImport, MediaTools.mediaAnalyze, MediaTools.transcriptSearch, MediaTools.lookAt,
+            MediaTools.librarySearch, MediaTools.mediaImport, MediaTools.mediaAnalyze, MediaTools.transcriptSearch,
+            MediaTools.lookAt,
             RenderTools.renderPreview, RenderTools.renderExport,
             PublishTools.publishYouTube, PublishTools.publishStatus, PublishTools.accountStatus,
             ApplyTools.undo, ApplyTools.redo,
@@ -23,7 +24,8 @@ public enum EditorTools {
 
     /// The service each tool needs beyond the project store, by tool name.
     static let requiredService: [String: @Sendable (ToolServices) -> Bool] = [
-        "align_audio": { $0.hasAligner }, "media_import": { $0.hasMediaLibrary }, "media_analyze": { $0.hasAnalyzer },
+        "align_audio": { $0.hasAligner }, "library_search": { $0.catalog != nil },
+        "media_import": { $0.hasMediaLibrary }, "media_analyze": { $0.hasAnalyzer },
         "transcript_search": { $0.hasAnalyzer }, "look_at": { $0.hasThumbnails }, "render_preview": { $0.hasRenderer },
         "render_export": { $0.hasRenderer }, "publish_youtube": { $0.hasPublishing },
         "publish_status": { $0.hasPublisher }, "account_status": { $0.hasAccounts },

@@ -2,7 +2,7 @@ import Contracts
 import Foundation
 import TimelineCore
 
-/// `media_import`, `media_analyze`, `transcript_search`, `look_at`: the senses.
+/// `library_search`, `media_import`, `media_analyze`, `transcript_search`, `look_at`: the senses.
 enum MediaTools {
     static let mediaImport = Tool(
         name: "media_import",
@@ -45,7 +45,10 @@ enum MediaTools {
         do {
             outcome = try await handle.wait()
         } catch let error as MediaError {
-            return .error(code: "mediaError", message: String(describing: error))
+            guard case .notFound = error, let catalog = context.services.catalog else {
+                return .error(code: "mediaError", message: String(describing: error))
+            }
+            return await notFound(url, input: input, catalog: catalog, context: context, error: error)
         }
         guard let result = try outcome.payload(as: ImportResult.self) else {
             return .error(code: "importFailed", message: "The import job returned no result")
@@ -68,6 +71,149 @@ enum MediaTools {
         extra["alreadyInProject"] = .bool(false)
         let command = try ToolSupport.command(.importAsset(result.operation), input: input, context: context)
         return try await ToolSupport.apply(command, to: resolved.store, extra: extra)
+    }
+
+    /// A missing path, with the library files that share its name, so a guessed path still finds the
+    /// file the user meant: a new project holds no assets and the agent has no shell to look around with.
+    static func notFound(
+        _ url: URL, input: ToolInput, catalog: any MediaCatalog, context: ToolContext, error: MediaError
+    ) async -> ToolOutput {
+        let name = url.lastPathComponent.lowercased()
+        let stem = url.deletingPathExtension().lastPathComponent.lowercased()
+        var candidates =
+            (try? await librarySearch(
+                terms: [name], kind: nil, input: input, catalog: catalog, context: context)) ?? []
+        if candidates.isEmpty, stem != name {
+            candidates =
+                (try? await librarySearch(
+                    terms: [stem], kind: nil, input: input, catalog: catalog, context: context)) ?? []
+        }
+        let paths = candidates.prefix(5).compactMap { $0["path"]?.stringValue }
+        let message =
+            paths.isEmpty
+            ? "No file at \(url.path). Call library_search to find media already in the library."
+            : "No file at \(url.path). The library has \(paths.joined(separator: ", ")); pass one of those paths."
+        return .error(
+            code: "mediaError", message: message,
+            details: ["detail": .string(String(describing: error)), "candidates": .array(Array(candidates.prefix(5)))])
+    }
+
+    static let librarySearch = Tool(
+        name: "library_search",
+        description:
+            "Finds media in the library on this machine: files imported into any project, and originals in the library that no project uses yet. A new project holds no assets, so when the user names media that project_describe does not list, search here and media_import the returned path (a file already in the library is not copied again). Every word of the query must appear in the file name, its library folder (a date such as 2026-12-07), or the name of a project that uses it; no query lists everything. Newest first.",
+        inputSchema: Schema.object(
+            "Search request.",
+            properties: ToolSupport.inputProperties(
+                mutating: false,
+                [
+                    "query": Schema.string(
+                        "Words to find, case-insensitive, e.g. \"12.7 mov\". Omit to list everything."),
+                    "kind": Schema.enum("Only this kind of media.", AssetKind.allCases.map(\.rawValue)),
+                    "limit": Schema.integer("Maximum results (default 20).", minimum: 1),
+                ])),
+        outputSchema: Schema.object(
+            "Library media, newest first.",
+            properties: [
+                "items": Schema.array(
+                    "One row per file (the same file in several projects is one row).",
+                    items: Schema.object(
+                        "A library file.",
+                        properties: [
+                            "displayName": Schema.string("File name."),
+                            "path": Schema.string("Absolute path; pass it to media_import as url."),
+                            "kind": Schema.string("video, audio or image."), "duration": Schema.any("Duration."),
+                            "hasVideo": Schema.bool("Has a video track."), "hasAudio": Schema.bool("Has audio."),
+                            "displaySize": Schema.string("Width x height as displayed (after rotation)."),
+                            "orientation": Schema.string("landscape, portrait or square."),
+                            "online": Schema.bool("False when the file is missing from disk."),
+                            "projects": Schema.array("Projects that use it.", items: Schema.string("Project name.")),
+                            "inProject": Schema.bool("True when the addressed project already holds it."),
+                            "assetId": Schema.string("The asset id in the addressed project, when inProject."),
+                            "addedAt": Schema.string("When the library first saw it (ISO 8601)."),
+                        ], required: ["displayName", "path", "kind", "online", "inProject"])),
+                "count": Schema.integer("Rows returned."),
+                "total": Schema.integer("Rows that matched before the limit."),
+            ], required: ["items", "count", "total"]),
+        annotations: .readOnly(title: "Search library"),
+        examples: [
+            .object(["query": "12.7 mov"]),
+            .object(["query": "rehearsal", "kind": "audio", "limit": 5]),
+        ]
+    ) { input, context in
+        guard let catalog = context.services.catalog else { throw ToolError.serviceUnavailable("catalog") }
+        let query = ToolSupport.string(input, "query") ?? ""
+        let terms = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let kind = try ToolSupport.decode(input, "kind", as: AssetKind.self)
+        let limit = max(1, input["limit"]?.intValue ?? 20)
+        _ = try? await catalog.refresh()
+        let rows = try await librarySearch(
+            terms: terms, kind: kind, input: input, catalog: catalog, context: context)
+        let shown = Array(rows.prefix(limit))
+        let names = shown.compactMap { $0["displayName"]?.stringValue }
+        return ToolOutput(
+            structured: .object([
+                "items": .array(shown), "count": .number(Double(shown.count)), "total": .number(Double(rows.count)),
+            ]),
+            text: rows.isEmpty
+                ? "Nothing in the library matches every word of \"\(query)\"; try fewer words, or no query to list everything."
+                : "\(rows.count) file(s): \(names.joined(separator: ", ")).")
+    }
+
+    /// The catalog's items as `library_search` rows: one per content hash, filtered so every term appears in
+    /// the name, the library folder, or a project name, newest first.
+    static func librarySearch(
+        terms: [String], kind: AssetKind?, input: ToolInput, catalog: any MediaCatalog, context: ToolContext
+    ) async throws -> [JSONValue] {
+        let root = context.services.mediaLibrary?.layout.root ?? LibraryLayout.default.root
+        // The addressed project, when one is open, says what is already imported; a library search does
+        // not need one otherwise.
+        let open = await (try? context.store(for: input))?.state()
+        let held = Dictionary(
+            (open?.assets.values ?? [:].values).map { ($0.contentHash, $0) }, uniquingKeysWith: { a, _ in a })
+
+        var groups: [String: [CatalogItem]] = [:]
+        var order: [String] = []
+        for item in try await catalog.items() {
+            if let kind, item.asset.kind != kind { continue }
+            if groups[item.contentHash] == nil { order.append(item.contentHash) }
+            groups[item.contentHash, default: []].append(item)
+        }
+        var rows: [(addedAt: Date?, name: String, row: JSONValue)] = []
+        for hash in order {
+            let items = groups[hash] ?? []
+            let projects = Array(Set(items.compactMap(\.projectName))).sorted()
+            // Prefer a copy that is on disk: the same hash can resolve differently per project root.
+            let located = items.map { ($0, $0.url(defaultRoot: root)) }
+            let (item, url) =
+                located.first { FileManager.default.fileExists(atPath: $0.1.path) } ?? located[0]
+            let asset = item.asset
+            let haystack = ([asset.displayName, asset.libraryPath] + projects).joined(separator: " ").lowercased()
+            guard terms.allSatisfy({ haystack.contains($0) }) else { continue }
+            var o: [String: JSONValue] = [
+                "displayName": .string(asset.displayName), "path": .string(url.path),
+                "kind": .string(asset.kind.rawValue), "duration": ToolSupport.timeJSON(asset.duration),
+                "hasVideo": .bool(asset.hasVideo), "hasAudio": .bool(asset.hasAudio),
+                "online": .bool(FileManager.default.fileExists(atPath: url.path)),
+                "projects": .array(projects.map { .string($0) }), "inProject": .bool(held[hash] != nil),
+            ]
+            if let mine = held[hash] { o["assetId"] = .string(mine.id.rawValue) }
+            if let display = asset.displaySize {
+                o["displaySize"] = .string(display.description)
+                o["orientation"] = .string(display.orientation.rawValue)
+            }
+            let addedAt = items.compactMap(\.addedAt).min()
+            if let addedAt { o["addedAt"] = .string(ISO8601DateFormatter().string(from: addedAt)) }
+            rows.append((addedAt, asset.displayName, .object(o)))
+        }
+        return rows.sorted {
+            switch ($0.addedAt, $1.addedAt) {
+            case let (a?, b?) where a != b: return a > b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        }.map(\.row)
     }
 
     static let analysisKinds = ["transcript", "silence", "shots", "peaks", "onsetEnvelope"]

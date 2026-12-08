@@ -177,6 +177,7 @@ public struct TestServices: Sendable {
     public var renderer: FakeRenderer
     public var jobRunner: FakeJobRunner
     public var mediaLibrary: FakeMediaLibrary
+    public var catalog: FakeMediaCatalog
     public var thumbnails: FakeThumbnailProvider
     public var waveforms: FakeWaveformProvider
     public var analyzer: FakeAnalyzer
@@ -199,7 +200,7 @@ public struct TestServices: Sendable {
         await projects.add(store, frontmost: true)
         return TestServices(
             store: store, projects: projects, renderer: FakeRenderer(), jobRunner: FakeJobRunner(),
-            mediaLibrary: try FakeMediaLibrary(), thumbnails: FakeThumbnailProvider(),
+            mediaLibrary: try FakeMediaLibrary(), catalog: FakeMediaCatalog(), thumbnails: FakeThumbnailProvider(),
             waveforms: FakeWaveformProvider(),
             analyzer: FakeAnalyzer(), aligner: FakeAudioAligner(), agentRuntime: FakeAgentRuntime(),
             registry: InMemoryToolRegistry(), approvals: FakeApprovalGate(policy: approvalPolicy),
@@ -209,8 +210,9 @@ public struct TestServices: Sendable {
 
     public var services: ToolServices {
         ToolServices(
-            renderer: renderer, mediaLibrary: mediaLibrary, analyzer: analyzer, aligner: aligner, jobRunner: jobRunner,
-            thumbnails: thumbnails, waveforms: waveforms, receipts: receipts, accounts: [.google: accounts],
+            renderer: renderer, mediaLibrary: mediaLibrary, catalog: catalog, analyzer: analyzer, aligner: aligner,
+            jobRunner: jobRunner, thumbnails: thumbnails, waveforms: waveforms, receipts: receipts,
+            accounts: [.google: accounts],
             publishers: [.youtube: publisher])
     }
 

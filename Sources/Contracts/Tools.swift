@@ -201,6 +201,8 @@ public struct Tool: Sendable, Identifiable {
 public struct ToolServices: Sendable {
     public var renderer: (any Renderer)?
     public var mediaLibrary: (any MediaLibrary)?
+    /// Everything importable on this machine, so `library_search` can find media no open project holds.
+    public var catalog: (any MediaCatalog)?
     public var analyzer: (any MediaAnalyzer)?
     public var aligner: (any AudioAligner)?
     public var jobRunner: (any JobRunner)?
@@ -213,14 +215,15 @@ public struct ToolServices: Sendable {
     public var publishers: [PublishDestination: any Publisher]
 
     public init(
-        renderer: (any Renderer)? = nil, mediaLibrary: (any MediaLibrary)? = nil, analyzer: (any MediaAnalyzer)? = nil,
-        aligner: (any AudioAligner)? = nil, jobRunner: (any JobRunner)? = nil,
+        renderer: (any Renderer)? = nil, mediaLibrary: (any MediaLibrary)? = nil, catalog: (any MediaCatalog)? = nil,
+        analyzer: (any MediaAnalyzer)? = nil, aligner: (any AudioAligner)? = nil, jobRunner: (any JobRunner)? = nil,
         thumbnails: (any ThumbnailProvider)? = nil, waveforms: (any WaveformProvider)? = nil,
         receipts: (any ToolReceiptSink)? = nil, accounts: [AccountProviderKind: any AccountProvider] = [:],
         publishers: [PublishDestination: any Publisher] = [:]
     ) {
         self.renderer = renderer
         self.mediaLibrary = mediaLibrary
+        self.catalog = catalog
         self.analyzer = analyzer
         self.aligner = aligner
         self.jobRunner = jobRunner

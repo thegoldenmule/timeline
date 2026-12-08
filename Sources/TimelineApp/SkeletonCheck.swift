@@ -216,6 +216,59 @@ enum SkeletonCheck {
                     + "Second/\(foreign.asset.displayName) duplicated into Skeleton with one importAsset "
                     + "(no second copy under Library/), inserted again with none; Import button left the tracks empty")
 
+            // 3d. The assistant in a new project (the reported session): the project holds nothing, the
+            //     agent has no shell, the user names a file that is in the library under another project.
+            //     library_search finds it by part of its name and media_import of the returned path adds
+            //     it without a second copy.
+            let freshURL = services.layout.projectsDir.appendingPathComponent("Fresh.tlproj", isDirectory: true)
+            let fresh = try await ProjectDocument.create(at: freshURL, name: "Fresh", using: services)
+            let freshId = JSONValue.string(fresh.project.id.rawValue)
+            try require(fresh.project.assets.isEmpty, "library_search", "the new project already holds assets")
+            let searchTools = ToolConsole(services: services)
+            let found = try await searchTools.call(
+                "library_search", input: ToolInput(["projectId": freshId, "query": "second PROJECT"]))
+            try require(!found.isError, "library_search", found.text ?? "error")
+            let row = try unwrap(found.structured?["items"]?[0], "library_search", "nothing found: \(found.text ?? "")")
+            let foundPath = try unwrap(row["path"]?.stringValue, "library_search", "no path")
+            try require(
+                found.structured?["count"]?.intValue == 1
+                    && row["displayName"]?.stringValue == second.url.lastPathComponent
+                    && row["online"] == .bool(true) && row["inProject"] == .bool(false), "library_search",
+                "row \(row)")
+            try require(
+                row["projects"]?.arrayValue?.contains("Second") == true, "library_search",
+                "projects \(row["projects"] ?? .null)")
+            let filesBeforeSearchImport = SkeletonCheck.fileCount(under: services.layout.libraryDir)
+            let searchImport = try await searchTools.call(
+                "media_import", input: ToolInput(["projectId": freshId, "url": .string(foundPath)]))
+            try require(!searchImport.isError, "library_search", searchImport.text ?? "error")
+            try require(
+                searchImport.structured?["alreadyInLibrary"] == .bool(true), "library_search",
+                "the import did not recognise a library file")
+            try await fresh.waitForVersion(
+                Int64(try unwrap(searchImport.structured?["version"]?.intValue, "library_search", "no version")))
+            try require(fresh.project.assets.count == 1, "library_search", "\(fresh.project.assets.count) assets")
+            try require(
+                SkeletonCheck.fileCount(under: services.layout.libraryDir) == filesBeforeSearchImport,
+                "library_search", "importing the found path copied the file again")
+            // A guessed path, like the session's ~/Movies/Timeline/Agent/12.7.mov, names the real file.
+            let guessed = try await searchTools.call(
+                "media_import",
+                input: ToolInput([
+                    "projectId": freshId, "url": .string(root.appendingPathComponent("Agent/av-tone.mov").path),
+                ]))
+            let suggested = guessed.structured?["candidates"]?[0]?["path"]?.stringValue ?? ""
+            try require(
+                guessed.isError && suggested.hasSuffix("/av-tone.mov")
+                    && FileManager.default.fileExists(atPath: suggested),
+                "library_search", "a guessed path answered \(guessed.text ?? "")")
+            await fresh.close(using: services)
+            ok(
+                "library_search",
+                "new project, no assets: \"second PROJECT\" -> \(row["displayName"]?.stringValue ?? "") in Second; "
+                    + "media_import of its path added it with no second copy; a guessed path suggested "
+                    + "\((suggested as NSString).lastPathComponent)")
+
             // 4. Linked clips, a split through TimelineUI's view model, and a transition.
             let sequence = try unwrap(document.sequence, "clips", "no active sequence")
             let v1 = try unwrap(sequence.tracks.first { $0.kind == .video }, "clips", "no V1")

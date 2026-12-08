@@ -4,6 +4,6 @@ import Testing
 
 @Suite struct AgentKitSmoke {
     @Test func moduleCompiles() {
-        #expect(EditorTools.names.count == 19)
+        #expect(EditorTools.names.count == 20)
     }
 }

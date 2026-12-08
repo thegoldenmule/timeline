@@ -108,8 +108,9 @@ struct AppServices: Sendable {
         let publishingServices = try await PublishingServices.make(mode: publishing, layout: layout, log: log)
 
         let toolServices = AppServices.toolServices(
-            renderer: renderer, mediaLibrary: library, analyzer: analyzer, aligner: aligner, jobRunner: jobRunner,
-            thumbnails: thumbnails, waveforms: waveforms, receipts: receipts, publishing: publishingServices)
+            renderer: renderer, mediaLibrary: library, catalog: catalog, analyzer: analyzer, aligner: aligner,
+            jobRunner: jobRunner, thumbnails: thumbnails, waveforms: waveforms, receipts: receipts,
+            publishing: publishingServices)
         let baseContext = ToolContext(projects: projects, services: toolServices, approvals: approvals, actor: .human)
         let registry = await EditorTools.standard(context: baseContext)
         // The publisher exists in `.auto` whether or not a client does, so the publish tools have to be
@@ -177,12 +178,14 @@ struct AppServices: Sendable {
     /// the publisher is absent without a Google OAuth client, which hides `publish_youtube`.
     var toolServices: ToolServices {
         AppServices.toolServices(
-            renderer: renderer, mediaLibrary: mediaLibrary, analyzer: analyzer, aligner: aligner, jobRunner: jobRunner,
-            thumbnails: thumbnails, waveforms: waveforms, receipts: receipts, publishing: publishing)
+            renderer: renderer, mediaLibrary: mediaLibrary, catalog: catalog, analyzer: analyzer, aligner: aligner,
+            jobRunner: jobRunner, thumbnails: thumbnails, waveforms: waveforms, receipts: receipts,
+            publishing: publishing)
     }
 
     private static func toolServices(
-        renderer: any Renderer, mediaLibrary: any MediaLibrary, analyzer: any MediaAnalyzer, aligner: any AudioAligner,
+        renderer: any Renderer, mediaLibrary: any MediaLibrary, catalog: any MediaCatalog, analyzer: any MediaAnalyzer,
+        aligner: any AudioAligner,
         jobRunner: any JobRunner, thumbnails: any ThumbnailProvider, waveforms: any WaveformProvider,
         receipts: any ToolReceiptSink, publishing: PublishingServices
     ) -> ToolServices {
@@ -191,9 +194,9 @@ struct AppServices: Sendable {
         var publishers: [PublishDestination: any Publisher] = [:]
         if let publisher = publishing.publisher { publishers[.youtube] = publisher }
         return ToolServices(
-            renderer: renderer, mediaLibrary: mediaLibrary, analyzer: analyzer, aligner: aligner, jobRunner: jobRunner,
-            thumbnails: thumbnails, waveforms: waveforms, receipts: receipts, accounts: accounts, publishers: publishers
-        )
+            renderer: renderer, mediaLibrary: mediaLibrary, catalog: catalog, analyzer: analyzer, aligner: aligner,
+            jobRunner: jobRunner, thumbnails: thumbnails, waveforms: waveforms, receipts: receipts, accounts: accounts,
+            publishers: publishers)
     }
 
     /// The Google provider, when publishing is not switched off.

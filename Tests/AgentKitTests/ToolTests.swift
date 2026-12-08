@@ -530,6 +530,62 @@ import TimelineCore
         #expect(missing.isError && missing.structured?["error"] == "mediaError")
     }
 
+    /// The reported session: a new project with no assets, the user's files in the library under another
+    /// project, no shell. The agent guessed two paths and gave up; it has to be able to find them.
+    @Test func librarySearchFindsMediaANewProjectDoesNotHold() async throws {
+        let h = try await Harness.make(fixture: "empty")
+        let layout = h.services.mediaLibrary.layout
+        let folder = layout.libraryDir.appendingPathComponent("2026/2026-12-07", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let mix = try await TestMedia.tone(frequency: 440, duration: 1, in: folder, name: "12.7")
+        let other = try await TestMedia.tone(frequency: 220, duration: 1, in: folder, name: "rehearsal")
+        func item(_ url: URL, id: String, project: String?) throws -> CatalogItem {
+            var asset = Fixtures.asset(
+                id: AssetID(id), name: url.lastPathComponent, contentHash: try FakeMediaLibrary.fakeHash(of: url),
+                hasVideo: false)
+            asset.libraryPath = "2026/2026-12-07/\(url.lastPathComponent)"
+            return CatalogItem(
+                asset: asset, projectId: project.map { ProjectID($0) }, projectName: project,
+                libraryRoot: layout.root, addedAt: Date(timeIntervalSince1970: 1000))
+        }
+        // The same file in two projects is one row.
+        await h.services.catalog.setItems([
+            try item(mix.url, id: "mix", project: "12.7"), try item(mix.url, id: "mix", project: "12.7 copy"),
+            try item(other.url, id: "other", project: nil),
+        ])
+        #expect(await h.project.assets.isEmpty)
+
+        let found = try await h.call("library_search", ["query": "12.7 CAF"])
+        #expect(!found.isError, "\(found)")
+        #expect(found.structured?["count"]?.intValue == 1)
+        let row = try #require(found.structured?["items"]?[0])
+        #expect(row["displayName"]?.stringValue == mix.url.lastPathComponent)
+        #expect(row["path"]?.stringValue == mix.url.path)
+        #expect(row["online"] == .bool(true) && row["inProject"] == .bool(false))
+        #expect(row["projects"] == .array(["12.7", "12.7 copy"]))
+        #expect(await h.services.catalog.refreshCount == 1)
+
+        let everything = try await h.call("library_search", [:])
+        #expect(everything.structured?["total"]?.intValue == 2)
+        let none = try await h.call("library_search", ["query": "12.7 mov"])
+        #expect(none.structured?["count"]?.intValue == 0 && !none.isError)
+
+        // The row's path imports, and the next search knows the project holds it.
+        let imported = try await h.call("media_import", ["url": row["path"]!])
+        #expect(!imported.isError, "\(imported)")
+        #expect(await h.project.assets.count == 1)
+        let again = try await h.call("library_search", ["query": "12.7"])
+        #expect(again.structured?["items"]?[0]?["inProject"] == .bool(true))
+        #expect(again.structured?["items"]?[0]?["assetId"] == imported.structured?["asset"]?["assetId"])
+
+        // A guessed path names the library file instead of a bare notFound.
+        let guessed = try await h.call(
+            "media_import", ["url": .string("/Users/me/Movies/Timeline/Agent/rehearsal.caf")])
+        #expect(guessed.isError && guessed.structured?["error"] == "mediaError")
+        #expect(guessed.structured?["candidates"]?[0]?["path"]?.stringValue == other.url.path)
+        #expect(guessed.text?.contains(other.url.path) == true, "\(guessed)")
+    }
+
     @Test func serviceUnavailableIsAnErrorOutput() async throws {
         let h = try await Harness.make()
         var services = h.services.services
