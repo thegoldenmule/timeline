@@ -10,7 +10,7 @@ Use this when the user has a separately mixed audio file (band rehearsal, podcas
 
 ## Procedure
 
-1. `project_describe` (`level: "tracks"`). Identify the camera asset (video with audio) and the mix asset (audio only). If the mix is not imported yet, `media_import` it.
+1. `project_describe` (`level: "tracks"`). Identify the camera asset (video with audio) and the mix asset (audio only). If either is not in the project yet, `library_search` for it by name (the user's files are usually already in the library, often under another project) and `media_import` the returned `path`. If the camera recording is not on the timeline yet, put it there first (`addClip` on the video track with `link: "auto"`, which places its audio too) so its audio is there to replace.
 2. `align_audio` with `referenceAssetId` = camera asset, `targetAssetId` = mix asset. Read `status`:
    - `aligned`: use `offset` (a rational time; positive means the mix starts later than the camera recording).
    - `ambiguous`: show the user the candidates (offsets and confidences) and the proof image, ask which one.

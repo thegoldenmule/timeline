@@ -221,7 +221,9 @@ struct AppServices: Sendable {
         RuntimePolicy(
             maxBudgetUSD: 2, maxTurns: 200,
             systemPromptAppend:
-                "You are editing inside the Timeline app. Read the project with project_describe before changing it.",
+                "You are editing inside the Timeline app. Read the project with project_describe before changing it. "
+                + "Media the user names that the project does not hold is usually already in the library: find it "
+                + "with library_search and add it with media_import, passing the path library_search returned.",
             workingDirectory: layout.root.appendingPathComponent("Agent", isDirectory: true))
     }
 
