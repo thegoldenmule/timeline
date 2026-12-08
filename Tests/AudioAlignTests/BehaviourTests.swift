@@ -119,6 +119,43 @@ func rms(_ x: ArraySlice<Float>) -> Float {
     }
 }
 
+@Suite struct SecondArrivalTests {
+    /// The reported footage: the camera hears each sound twice, 2.3 ms apart and about equally loud,
+    /// so every window's PHAT peak has a near twin. With the spike's 1 ms exclusion the twin counted as an
+    /// ambiguity, every window was invalid, and a correct sync came back `failed`.
+    @Test func aSecondArrivalAFewMillisecondsLaterStillVerifies() async throws {
+        let dir = try TestMedia.Directory()
+        let pair = try await TestMedia.alignmentPair(
+            seed: 51, cameraDuration: 90, renderDuration: 30, offsetSeconds: 33.3, driftPPM: 0, snrDB: 10,
+            in: dir.url)
+        let direct = try await TestMedia.readAudio(url: pair.camera.url)
+        let delay = Int(0.0023 * direct.sampleRate)
+        var camera = direct.channel(0)
+        for i in stride(from: camera.count - 1, through: delay, by: -1) { camera[i] += 1.0 * camera[i - delay] }
+        let render = try await TestMedia.readAudio(url: pair.render.url)
+        func align(_ p: AlignmentParameters) async throws -> Alignment {
+            try await OnsetAligner().align(
+                reference: BufferAudioSource(samples: camera, sampleRate: direct.sampleRate),
+                target: BufferAudioSource(samples: render.channel(0), sampleRate: render.sampleRate), parameters: p)
+        }
+
+        let aligned = try await align(AlignmentParameters())
+        print(
+            "[AudioAlign] second arrival: \(aligned.status) conf \(aligned.confidence) at \(aligned.offset?.seconds ?? -1)"
+        )
+        #expect(aligned.status == .aligned)
+        #expect(abs((aligned.offset?.seconds ?? 0) - 33.3) * 1000 < 0.1)
+
+        var former = AlignmentParameters()
+        former.phatSecondPeakExclusionMs = 1
+        let before = try await align(former)
+        #expect(before.status == .failed, "the 1 ms exclusion zone verified it after all: \(before.confidence)")
+        // A rejected candidate still sits at its coarse lag, never at 0 s.
+        let best = try #require(before.candidates.first)
+        #expect(abs(best.offset.seconds - 33.3) < 0.05, "best rejected candidate at \(best.offset.seconds) s")
+    }
+}
+
 @Suite(.serialized) struct TransientTests {
     /// Two click tracks with a known click-time difference: the recovered offset is that difference, to the
     /// sample, on material with essentially no sustained energy.

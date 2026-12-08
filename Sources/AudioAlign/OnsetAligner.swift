@@ -23,7 +23,7 @@ import TimelineCore
 ///   `progress` hook in 0...1.
 public struct OnsetAligner: AudioAligner, Sendable {
     /// Folded into `parametersHash`; bump on any change that alters results for the same parameters.
-    public static let version = "OnsetAligner/1"
+    public static let version = "OnsetAligner/2"
 
     public var progress: (@Sendable (Double) -> Void)?
 
@@ -313,9 +313,12 @@ public struct OnsetAligner: AudioAligner, Sendable {
             verdict = Self.verify(fit: fit, driftPPM: driftPPM, sampleRate: fsRef, parameters: p)
         }
         let reportedDrift = abs(driftPPM) < p.driftFloorPpm ? 0 : driftPPM
+        // No window the fit could use (every PHAT peak ambiguous): the coarse lag is still where the candidate
+        // is. Reporting 0 s put every rejected candidate at the start of the recording.
+        let offsetSamples = fit.intercept.isFinite ? fit.intercept : Double(coarseStart)
         return Evaluated(
             candidate: Self.candidate(
-                offsetSamples: fit.intercept, sampleRate: fsRef, driftPPM: reportedDrift,
+                offsetSamples: offsetSamples, sampleRate: fsRef, driftPPM: reportedDrift,
                 confidence: verdict.confidence, verified: verdict.verified, coarseScore: Double(candidate.ncc),
                 inlierFraction: fit.inlierFraction, fitMADMs: fit.mad / fsRef * 1000),
             windows: windows, fit: fit)
