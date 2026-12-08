@@ -110,7 +110,7 @@ public final class AssistantTranscript {
             items.append(.cost(id: counter, report))
         case .finished(let result, let cost):
             if let cost { totalCostUSD += cost.usd }
-            items.append(.finished(id: counter, result: result, cost: cost))
+            items.append(.finished(id: counter, result: isShownThisTurn(result) ? nil : result, cost: cost))
             isFinished = true
         case .failed(let failure):
             self.failure = failure
@@ -119,6 +119,22 @@ public final class AssistantTranscript {
         case .raw(let value):
             items.append(.raw(id: counter, value))
         }
+    }
+
+    /// Claude Code's `result` line repeats the turn's last assistant message word for word; drawing it
+    /// again under the message showed the same answer twice. A runtime whose result is new text keeps it.
+    private func isShownThisTurn(_ result: String?) -> Bool {
+        guard let result = result?.trimmingCharacters(in: .whitespacesAndNewlines), !result.isEmpty else {
+            return false
+        }
+        for item in items.reversed() {
+            switch item {
+            case .text(_, let text): return text.trimmingCharacters(in: .whitespacesAndNewlines) == result
+            case .user: return false
+            default: continue
+            }
+        }
+        return false
     }
 
     public func send(_ text: String) async throws {

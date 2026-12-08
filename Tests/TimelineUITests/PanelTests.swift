@@ -154,6 +154,43 @@ struct JobTests {
 @MainActor
 @Suite("Assistant panel")
 struct AssistantPanelTests {
+    /// Claude Code ends a turn with a `result` that repeats the last assistant message; the panel showed it
+    /// twice. A result that says something new (the scripted runtime) still shows.
+    @Test func aResultThatRepeatsTheLastMessageIsNotShownTwice() async throws {
+        let answer = "Both files are on the timeline.\n\nThe whole edit is one undo step."
+        let runtime = FakeAgentRuntime(
+            script: [
+                .turnStarted(index: 1), .assistantText("Placing them."),
+                .toolCall(id: "c1", name: "timeline_apply", input: [:]),
+                .toolResult(id: "c1", output: ["status": "applied"], isError: false), .assistantText(answer),
+                .finished(result: answer + "\n", cost: CostReport(usd: 0.03, turns: 2)),
+            ],
+            followUps: [[.assistantText("Muted."), .finished(result: "Muted A1.", cost: nil)]])
+        let session = try await runtime.startSession(
+            goal: "sync", tools: Fixtures.toolAccess, policy: Fixtures.runtimePolicy)
+        let transcript = AssistantTranscript(session: session)
+        transcript.start()
+        #expect(await eventually { transcript.isFinished })
+        let texts = transcript.items.filter {
+            if case .text(_, let t) = $0 { t == answer } else { false }
+        }
+        #expect(texts.count == 1)
+        guard case .finished(_, let result, let cost) = try #require(transcript.items.last) else {
+            Issue.record("expected finished")
+            return
+        }
+        #expect(result == nil && cost?.usd == 0.03)
+
+        try await transcript.send("mute the camera")
+        #expect(
+            await eventually { transcript.items.filter { if case .finished = $0 { true } else { false } }.count == 2 })
+        guard case .finished(_, let followUp, _) = try #require(transcript.items.last) else {
+            Issue.record("expected finished")
+            return
+        }
+        #expect(followUp == "Muted A1.")
+    }
+
     @Test func transcriptFoldsEventsAndAnswersApprovals() async throws {
         let request = Fixtures.approvalRequest()
         let script: [AgentEvent] = [
