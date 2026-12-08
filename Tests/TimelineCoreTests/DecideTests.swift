@@ -377,6 +377,52 @@ import TimelineCore
         #expect(s.b.audioTracks[0].clips.count == 2, "unlinked remove leaves the partner")
     }
 
+    /// The reported edit: a mix placed sample-accurately a fraction of a frame before the cut, the razor
+    /// on the camera's audio at the playhead (snapped to the mix's start), then Delete on the left piece.
+    /// The video was cut on the frame grid and its audio at the raw playhead, and ripple left the audio
+    /// and the mix behind because they started 8.7 ms before the edit point: the picture jumped to 0 and
+    /// nothing lined up any more.
+    @Test func rippleDeleteAfterASubFrameSplitKeepsPictureAudioAndMixInSync() throws {
+        let s = try Scene(audioTracks: 2)
+        let c = try s.linked(at: 0, length: 300)
+        let partner = try #require(s.partner(of: c)).id
+        let mixLength = RationalTime(48000 * 5, 48000)
+        let mixAsset = try s.b.importAsset(name: "mix.aif", duration: mixLength, hasVideo: false)
+        let mixAt = frames(120) - RationalTime(200, 48000)
+        let mix = try s.b.addClip(
+            track: s.b.audioTracks[1].id, asset: mixAsset, at: mixAt, sourceIn: .zero, sourceOut: mixLength)
+        try s.b.apply(.splitClip(.init(clipId: .id(partner), at: mixAt, newIds: ["right-audio", "right-video"])))
+        #expect(s.b.start("right-video") == frames(120))
+        #expect(s.b.start("right-audio") == frames(120), "a linked split cuts every member at one time")
+        #expect(s.b.end(partner) == s.b.end(c))
+
+        try s.b.apply(.removeClip(.init(clipId: .id(c), mode: .ripple)))
+        let video = try #require(s.b.clip("right-video"))
+        let audio = try #require(s.b.clip("right-audio"))
+        let moved = try #require(s.b.clip(mix))
+        #expect(video.start == .zero && audio.start == .zero)
+        #expect(audio.sourceIn == video.sourceIn)
+        // The mix plays the same source against the same picture as before: before the delete, mix source
+        // minus picture source was -mixAt everywhere.
+        #expect((moved.sourceIn - moved.start) - (video.sourceIn - video.start) == RationalTime.zero - mixAt)
+        #expect(
+            moved.start == .zero && moved.sourceIn == RationalTime(200, 48000), "the sliver before the cut is trimmed")
+        try Invariants.check(s.b.project)
+    }
+
+    /// Only a sliver under a frame is trimmed: a clip on another track that starts well inside the removed
+    /// span is not cut down to make room.
+    @Test func rippleDeleteDoesNotTrimMoreThanASliver() throws {
+        let s = try Scene(audioTracks: 2)
+        let c = try s.video(at: 0, length: 120)
+        let mixAsset = try s.b.importAsset(name: "mix.aif", duration: RationalTime(48000 * 5, 48000), hasVideo: false)
+        let mix = try s.b.addClip(
+            track: s.b.audioTracks[1].id, asset: mixAsset, at: frames(100), sourceIn: .zero,
+            sourceOut: RationalTime(48000 * 5, 48000))
+        try s.b.apply(.removeClip(.init(clipId: .id(c), mode: .ripple)))
+        #expect(s.b.clip(mix)?.start == frames(100) && s.b.clip(mix)?.sourceIn == .zero)
+    }
+
     // MARK: speed
 
     @Test func setClipSpeedRipplesDurationChange() throws {

@@ -404,12 +404,17 @@ extension Decider {
     mutating func splitClip(_ o: Command.Operation.SplitClip) throws(EditorError) {
         let l = try locate(try resolve(o.clipId))
         let seq = l.sequence
-        let at = snap(o.at, l.track, in: seq)
+        var members = try group(of: l, unlinked: o.unlinked)
+        // One cut for the whole group: on the frame grid when any member is picture. Snapping only the
+        // addressed clip cut a pair from its audio side at the raw playhead and the picture a fraction of a
+        // frame later, and the audio then started before the ripple point of every later edit.
+        let at =
+            members.contains(where: \.isFrameAligned)
+            ? o.at.snapped(to: seq.frameDuration) : snap(o.at, l.track, in: seq)
         guard l.clip.start < at, at < l.end else {
             throw .invalid(reason: "Split point \(at) is not inside clip \(l.clip.id)")
         }
         let sourceAt = l.clip.sourceIn + (at - l.clip.start) * l.clip.speed
-        var members = try group(of: l, unlinked: o.unlinked)
         // Other members split at the same source time; skip those the point falls outside of.
         members = members.filter { m in
             if m.clip.id == l.clip.id { return true }
@@ -481,10 +486,42 @@ extension Decider {
         let members = try group(of: l, unlinked: o.unlinked)
         for m in members { removeSingle(m.clip, in: seq) }
         if o.mode == .ripple {
+            // The removed span is the group's, so a partner that ends a fraction later still closes up.
+            let from = members.map(\.clip.start).min() ?? l.clip.start
+            let to = members.map(\.end).max() ?? l.end
+            let tracks = rippleTracks(o.rippleScope, addressed: Set(members.map(\.track.id)), in: seq)
+            let trimmed = trimSlivers(in: seq.id, before: to, after: from, tracks: tracks)
             ripple(
-                in: seq.id, from: l.end, by: -l.duration, scope: o.rippleScope, addressed: Set(members.map(\.track.id)))
+                in: seq.id, from: to, by: from - to, scope: o.rippleScope, addressed: Set(members.map(\.track.id)),
+                including: trimmed)
         }
         sweepTransitions(in: seq.id)
+    }
+
+    /// Head-trims clips that start less than a frame before `point` (and after `floor`) and run past it, so
+    /// ripple can shift them with everything else. Sample-accurate audio placed against picture lands a
+    /// fraction of a frame off the grid; ripple shifts only clips at or after the point, so such a clip was
+    /// left behind and lost sync with the picture it was lined up to. Anything starting further back is
+    /// another edit's material and is left alone. Returns the trimmed clips.
+    mutating func trimSlivers(
+        in sequenceId: SequenceID, before point: RationalTime, after floor: RationalTime, tracks: Set<TrackID>
+    ) -> Set<ClipID> {
+        guard let seq = state.sequences[sequenceId] else { return [] }
+        let limit = point - seq.frameDuration
+        var trimmed: Set<ClipID> = []
+        for track in seq.tracks where tracks.contains(track.id) {
+            for clip in track.clips.values.sorted(by: { $0.id < $1.id })
+            where clip.start < point && clip.start > limit && clip.start >= floor && seq.end(of: clip) > point {
+                let after = ClipRange(
+                    start: point, sourceIn: clip.sourceIn + (point - clip.start) * clip.speed,
+                    sourceOut: clip.sourceOut)
+                emit(
+                    .clipTrimmed(
+                        .init(sequenceId: seq.id, clipId: clip.id, edge: .head, before: ClipRange(clip), after: after)))
+                trimmed.insert(clip.id)
+            }
+        }
+        return trimmed
     }
 
     // MARK: setClipSpeed
